@@ -207,5 +207,7 @@ def evaluate(snap: dict) -> dict | None:
         "tramos": tramos, "inval": inval, "senal": senal,
         "sesgo_alcista": al, "sesgo_bajista": ba, "sobreextension": sobre,
         "salida": salida, "supports": snap["supports"],
+        "resistances": snap.get("resistances", []),
+        "range_30": snap.get("range_30"), "range_90": snap.get("range_90"),
         "bars": snap["bars"], "asof": snap["asof"],
     }

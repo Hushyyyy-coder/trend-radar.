@@ -40,26 +40,34 @@ with st.expander("ℹ️ Cómo leer esta app (léelo una vez)"):
 
 **Score de sesgo** (ponderado por ADX) = termómetro de la fuerza de la tendencia **ahora**. ⚠️ **NO es probabilidad de que suba o baje**, ni señal para abrir cortos. El mercado puede girar y el score no lo anticipa.
 
+**Precio en vivo y "% hoy"** = el precio grande es el **actual en tiempo real** (CoinGecko) y el % es su movimiento de hoy. Si algo se mueve fuerte, sale 🚀/🔻. Debajo, en pequeño, el "cierre Yahoo" es el dato con el que se calcula la tendencia (va un día por detrás, es normal). ⚠️ Que algo suba fuerte hoy **no** cambia la tendencia de fondo: un solo día no confirma nada. Tienes los dos datos para que decidas tú si es el inicio de un giro o un rebote pasajero.
+
+**Rango (suelo–techo)** = la "caja" en la que se mueve el activo, en dos ventanas (30 y 90 días). La barrita de colores muestra dónde está el precio dentro de la caja: pegado al **🔻 suelo** (verde, posible zona de compra) o al **🔺 techo** (rojo, resistencia / posible toma de beneficios). En el detalle ves los suelos y techos concretos (niveles que el precio respetó).
+
 **Salida** = avisa de agotamiento: 🟢 mantener · 🟡 vigilar (perdió EMA55 *o* ADX cae) · 🔴 vender (las dos).
 """)
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
-def cargar():
-    out = {}
-    for ticker, nombre, cat in ACTIVOS:
-        snap = data.fetch_snapshot(ticker)
-        out[nombre] = {"cat": cat, "ticker": ticker, "v": engine.evaluate(snap)}
-    return out
+def cargar_snapshot(ticker):
+    return data.fetch_snapshot(ticker)
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def cargar_vivos():
+    # Precios en vivo con caché corta (2 min) para que el % de hoy esté fresco.
+    return data.precios_vivos()
 
 
 prog = st.progress(0.0, text="Analizando tendencias (Yahoo Finance)…")
 datos = {}
 total = len(ACTIVOS)
-for i, (ticker, nombre, cat) in enumerate(ACTIVOS):
+for i, (ticker, nombre, cat, cg_id) in enumerate(ACTIVOS):
     prog.progress((i + 1) / total, text=f"Revisando {nombre} ({i+1}/{total})…")
-    snap = data.fetch_snapshot(ticker)
-    datos[nombre] = {"cat": cat, "ticker": ticker, "v": engine.evaluate(snap)}
+    snap = cargar_snapshot(ticker)
+    datos[nombre] = {"cat": cat, "ticker": ticker, "cg_id": cg_id, "v": engine.evaluate(snap)}
+prog.progress(1.0, text="Trayendo precios en vivo…")
+vivos_px = cargar_vivos()   # precio actual + % 24h de todos
 prog.empty()
 
 vivos = {k: v for k, v in datos.items() if v["v"]}
@@ -87,15 +95,56 @@ def color_bg(nombre_reg):
             "Bajista fuerte": "#5a1e1e"}.get(nombre_reg, "#2b2b2b")
 
 
+from config import UMBRAL_MOVIMIENTO_FUERTE
+
+def live_de(info):
+    """Devuelve (precio_vivo, chg24h, marca_html) para un activo, o (None, None, '')."""
+    px = vivos_px.get(info["cg_id"])
+    if not px:
+        return None, None, ""
+    chg = px["chg24h"]
+    marca = ""
+    if chg >= UMBRAL_MOVIMIENTO_FUERTE:
+        marca = f"<span style='background:#1e7d34;padding:1px 7px;border-radius:10px;font-size:0.8em;'>🚀 +{chg}% hoy</span>"
+    elif chg <= -UMBRAL_MOVIMIENTO_FUERTE:
+        marca = f"<span style='background:#a83232;padding:1px 7px;border-radius:10px;font-size:0.8em;'>🔻 {chg}% hoy</span>"
+    return px["precio"], chg, marca
+
+
+def caja_rango(rango, label):
+    """Barrita que muestra dónde está el precio entre suelo y techo."""
+    if not rango or rango["pos_pct"] is None:
+        return ""
+    pos = max(0, min(100, rango["pos_pct"]))
+    return f"""
+    <div style="margin-top:6px;font-size:0.78em;color:#ddd;">
+      <div style="display:flex;justify-content:space-between;">
+        <span>🔻 {rango['suelo']:.6g}</span>
+        <span style="opacity:0.7;">{label} ({rango['dias']}d)</span>
+        <span>🔺 {rango['techo']:.6g}</span>
+      </div>
+      <div style="position:relative;height:8px;background:linear-gradient(90deg,#1e7d34,#c8881a,#a83232);
+                  border-radius:4px;margin-top:2px;">
+        <div style="position:absolute;left:{pos}%;top:-3px;width:3px;height:14px;
+                    background:#fff;border-radius:2px;transform:translateX(-50%);"></div>
+      </div>
+    </div>"""
+
+
 if "Tabla" in vista:
     filas = []
     for nombre, info in orden:
         v = info["v"]
         sup = v["tramos"]
+        px_vivo, chg, _ = live_de(info)
+        r90 = v.get("range_90") or {}
         filas.append({
-            "Ticker": nombre, "Categoría": info["cat"], "Precio": v["price"],
+            "Ticker": nombre, "Categoría": info["cat"],
+            "Precio vivo": px_vivo if px_vivo is not None else v["price"],
+            "% hoy": chg,
             "Régimen": f'{v["emoji"]} {v["regimen_nombre"]}',
             "ADX": v["adx"], "Señal": v["senal"],
+            "Suelo 90d": r90.get("suelo"), "Techo 90d": r90.get("techo"),
             "Sesgo ↑": v["sesgo_alcista"], "Sesgo ↓": v["sesgo_bajista"],
             "RSI": v["rsi"], "Sobreext.": v["sobreextension"],
             "Salida": v["salida"]["estado"],
@@ -109,6 +158,17 @@ else:
     cols = st.columns(2)
     for i, (nombre, info) in enumerate(orden):
         v = info["v"]
+        px_vivo, chg, marca = live_de(info)
+        # Línea de precio: en vivo si lo tenemos, con el % de hoy y color
+        if px_vivo is not None:
+            col_chg = "#7CFC9A" if chg >= 0 else "#FF9B9B"
+            linea_precio = (f"💲 {px_vivo:.6g} "
+                            f"<span style='color:{col_chg};font-size:0.85em;'>({chg:+.1f}% hoy)</span> "
+                            f"{marca}")
+            cierre_txt = f"<div style='font-size:0.72em;opacity:0.6;margin-top:1px;'>cierre Yahoo {v['price']:.6g}</div>"
+        else:
+            linea_precio = f"💲 {v['price']:.6g}"
+            cierre_txt = ""
         with cols[i % 2]:
             st.markdown(f"""
             <div style="background:{color_bg(v['regimen_nombre'])};border-radius:12px;
@@ -117,24 +177,44 @@ else:
                 <span style="font-size:1.35em;font-weight:700;">{nombre}</span>
                 <span style="font-size:0.8em;opacity:0.8;">{info['cat']}</span>
               </div>
-              <div style="font-size:1.0em;margin-top:2px;">💲 {v['price']:.6g}</div>
+              <div style="font-size:1.0em;margin-top:2px;">{linea_precio}</div>
+              {cierre_txt}
               <div style="font-size:1.05em;font-weight:600;margin-top:6px;">
                 {v['emoji']} {v['regimen_nombre']} · ADX {v['adx']}
               </div>
               <div style="font-size:0.95em;margin-top:4px;">{v['senal']}</div>
+              {caja_rango(v.get('range_30'), 'rango corto')}
+              {caja_rango(v.get('range_90'), 'rango medio')}
             </div>""", unsafe_allow_html=True)
             st.markdown(barra(v["sesgo_alcista"], v["sesgo_bajista"]), unsafe_allow_html=True)
             with st.expander(f"Detalle {nombre}"):
                 st.write(f"**Tendencia de fondo:** {v['trend_txt']}")
                 st.write(f"**Régimen:** {v['regime_txt']}")
+                # Rango: la caja en la que se mueve
+                for r, etiq in ((v.get("range_30"), "últimos 30 días"),
+                                (v.get("range_90"), "últimos 90 días")):
+                    if r:
+                        st.write(f"**Rango {etiq}:** entre **{r['suelo']:.6g}** (suelo) y "
+                                 f"**{r['techo']:.6g}** (techo) · estás a {r['dist_suelo_pct']}% "
+                                 f"del suelo y a {r['dist_techo_pct']}% del techo")
+                # Suelos concretos
+                if v["supports"]:
+                    st.write("**Suelos (soportes respetados):**")
+                    for s in v["supports"]:
+                        st.write(f"- **{s['nivel']:.6g}** ({s['tipo']}) · a {s['dist_pct']}% por debajo")
+                # Techos concretos
+                if v.get("resistances"):
+                    st.write("**Techos (resistencias):**")
+                    for rr in v["resistances"]:
+                        st.write(f"- **{rr['nivel']:.6g}** ({rr['tipo']}) · debe subir {rr['dist_pct']}%")
                 if v["tramos"]:
-                    st.write("**Soportes / tramos de entrada (niveles reales):**")
+                    st.write("**Tramos de entrada (DCA, en tendencia alcista):**")
                     for j, t in enumerate(v["tramos"], 1):
                         st.write(f"- T{j}: **{t['nivel']:.6g}** ({t['tipo']}) · "
                                  f"stop {t['stop']:.6g} · a {t['dist_pct']}% del precio")
                     st.write(f"⚠️ **Invalidación:** {v['inval']:.6g}")
                 else:
-                    st.write("**Sin tramos:** fuera de tendencia alcista. Esperar confirmación.")
+                    st.write("_Sin tramos de compra: fuera de tendencia alcista._")
                 st.write(f"**RSI(14):** {v['rsi']} · **Sobreextensión:** {v['sobreextension']}")
                 sal = v["salida"]
                 icono = {"ok": "🟢", "warn": "🟡", "exit": "🔴"}[sal["cls"]]

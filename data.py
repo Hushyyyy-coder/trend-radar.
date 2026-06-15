@@ -12,16 +12,53 @@
 """
 from __future__ import annotations
 import time
+import requests
 import pandas as pd
 import numpy as np
 
 from config import (EMA_CORTA, EMA_MEDIA, EMA_LARGA, ADX_PERIOD, RSI_PERIOD,
-                    PERIODO_DESCARGA)
+                    PERIODO_DESCARGA, ACTIVOS)
 
 try:
     import yfinance as yf
 except ImportError:
     yf = None
+
+CG = "https://api.coingecko.com/api/v3"
+
+
+# ---------------------------------------------------------------
+#  PRECIO EN VIVO + % HOY (CoinGecko, tiempo real)
+# ---------------------------------------------------------------
+def precios_vivos() -> dict:
+    """
+    Precio actual y variación 24h de TODOS los activos en una sola llamada.
+    Devuelve {coingecko_id: {"precio": x, "chg24h": y}}.
+    Resuelve el desfase del cierre diario de Yahoo: aquí va el tick de ahora.
+    """
+    ids = [a[3] for a in ACTIVOS]
+    out = {}
+    for _ in range(3):
+        try:
+            r = requests.get(
+                f"{CG}/simple/price",
+                params={"ids": ",".join(ids), "vs_currencies": "usd",
+                        "include_24hr_change": "true"},
+                headers={"User-Agent": "trend-radar"}, timeout=20,
+            )
+            if r.status_code in (429, 403):
+                time.sleep(5); continue
+            r.raise_for_status()
+            data = r.json()
+            for cid in ids:
+                d = data.get(cid, {})
+                if "usd" in d:
+                    out[cid] = {"precio": d["usd"],
+                                "chg24h": round(d.get("usd_24h_change", 0) or 0, 1)}
+            return out
+        except Exception:
+            time.sleep(4)
+    return out
 
 
 # ---------------------------------------------------------------
@@ -143,6 +180,84 @@ def detect_supports(df: pd.DataFrame, price: float, max_levels: int = 4) -> list
 
 
 # ---------------------------------------------------------------
+#  DETECCIÓN DE RESISTENCIAS (espejo de los soportes: techos)
+# ---------------------------------------------------------------
+def detect_resistances(df: pd.DataFrame, price: float, max_levels: int = 4) -> list:
+    """Niveles POR ENCIMA del precio donde se frenó al subir (máximos repetidos)."""
+    high = df["High"]
+    candidatos = []
+
+    # 1. Máximos locales repetidos
+    ventana = 10
+    highs = high.values
+    maximos = []
+    for i in range(ventana, len(highs) - ventana):
+        tramo = highs[i - ventana:i + ventana + 1]
+        if highs[i] == tramo.max():
+            maximos.append(float(highs[i]))
+    maximos.sort()
+    grupos = []
+    for m in maximos:
+        if grupos and abs(m - grupos[-1][-1]) / grupos[-1][-1] <= 0.02:
+            grupos[-1].append(m)
+        else:
+            grupos.append([m])
+    for g in grupos:
+        nivel = sum(g) / len(g)
+        tipo = "máximo repetido" if len(g) >= 2 else "máximo local"
+        candidatos.append((nivel, tipo))
+
+    # 2. Máximo del último tramo (techo reciente)
+    if len(high) >= 90:
+        candidatos.append((float(high.iloc[-90:].max()), "techo reciente"))
+
+    # Filtrar: solo POR ENCIMA del precio, dedup, ordenar por cercanía
+    resultado, usados = [], []
+    for nivel, tipo in sorted(candidatos, key=lambda x: x[0]):
+        if nivel <= price:
+            continue
+        if any(abs(nivel - u) / u <= 0.015 for u in usados):
+            continue
+        usados.append(nivel)
+        resultado.append({
+            "nivel": round(nivel, 6),
+            "tipo": tipo,
+            "dist_pct": round((nivel / price - 1) * 100, 1),  # cuánto debe subir
+        })
+        if len(resultado) >= max_levels:
+            break
+    return resultado
+
+
+# ---------------------------------------------------------------
+#  CAJA DE RANGO (máx/mín de las últimas N sesiones)
+# ---------------------------------------------------------------
+def range_box(df: pd.DataFrame, price: float, dias: int) -> dict | None:
+    """La 'caja' en la que se mueve: mínimo y máximo de las últimas `dias` sesiones."""
+    if len(df) < dias:
+        dias = len(df)
+    if dias < 5:
+        return None
+    sub = df.iloc[-dias:]
+    suelo = float(sub["Low"].min())
+    techo = float(sub["High"].max())
+    amplitud = techo - suelo
+    pos = None
+    if amplitud > 0:
+        # 0% = pegado al suelo, 100% = pegado al techo
+        pos = round((price - suelo) / amplitud * 100, 0)
+    return {
+        "dias": dias,
+        "suelo": round(suelo, 6),
+        "techo": round(techo, 6),
+        "pos_pct": pos,  # dónde está el precio dentro de la caja
+        "dist_suelo_pct": round((price / suelo - 1) * 100, 1) if suelo else None,
+        "dist_techo_pct": round((techo / price - 1) * 100, 1) if price else None,
+    }
+
+
+
+# ---------------------------------------------------------------
 #  SNAPSHOT COMPLETO
 # ---------------------------------------------------------------
 def fetch_snapshot(ticker: str) -> dict | None:
@@ -179,6 +294,9 @@ def fetch_snapshot(ticker: str) -> dict | None:
         "adx_slope": "up" if adx_now >= adx_prev else "down",
         "rsi": round(float(rsi_s.iloc[-1]), 1),
         "supports": detect_supports(df, price),
+        "resistances": detect_resistances(df, price),
+        "range_30": range_box(df, price, 30),
+        "range_90": range_box(df, price, 90),
     }
 
 
