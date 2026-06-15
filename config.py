@@ -11,23 +11,26 @@
 =====================================================================
 """
 
-# Activos: (ticker_yahoo, nombre_legible, categoria)
-# Mismos que dca-radar, con su símbolo de Yahoo Finance.
+# Activos: (ticker_yahoo, nombre_legible, categoria, coingecko_id)
+# Yahoo da el histórico (tendencia); CoinGecko da el precio EN VIVO de hoy.
 ACTIVOS = [
-    ("BTC-USD",   "BTC",    "Nucleo"),
-    ("ETH-USD",   "ETH",    "Nucleo"),
-    ("SOL-USD",   "SOL",    "Nucleo"),
-    ("HYPE-USD",  "HYPE",   "Lider_vivo"),
-    ("TAO-USD",   "TAO",    "Lider_vivo"),
-    ("LINK-USD",  "LINK",   "Lider_vivo"),
-    ("ONDO-USD",  "ONDO",   "Lider_vivo"),
-    ("QNT-USD",   "QNT",    "Lider_vivo"),
-    ("RENDER-USD","RENDER", "Beta_debil"),
-    ("NEAR-USD",  "NEAR",   "Beta_debil"),
-    ("AVAX-USD",  "AVAX",   "Beta_debil"),
-    ("ADA-USD",   "ADA",    "Beta_debil"),
-    ("DOGE-USD",  "DOGE",   "Meme_ciclo"),
+    ("BTC-USD",   "BTC",    "Nucleo",     "bitcoin"),
+    ("ETH-USD",   "ETH",    "Nucleo",     "ethereum"),
+    ("SOL-USD",   "SOL",    "Nucleo",     "solana"),
+    ("HYPE-USD",  "HYPE",   "Lider_vivo", "hyperliquid"),
+    ("TAO-USD",   "TAO",    "Lider_vivo", "bittensor"),
+    ("LINK-USD",  "LINK",   "Lider_vivo", "chainlink"),
+    ("ONDO-USD",  "ONDO",   "Lider_vivo", "ondo-finance"),
+    ("QNT-USD",   "QNT",    "Lider_vivo", "quant-network"),
+    ("RENDER-USD","RENDER", "Beta_debil", "render-token"),
+    ("NEAR-USD",  "NEAR",   "Beta_debil", "near"),
+    ("AVAX-USD",  "AVAX",   "Beta_debil", "avalanche-2"),
+    ("ADA-USD",   "ADA",    "Beta_debil", "cardano"),
+    ("DOGE-USD",  "DOGE",   "Meme_ciclo", "dogecoin"),
 ]
+
+# Umbral para marcar "movimiento fuerte hoy" (% en 24h)
+UMBRAL_MOVIMIENTO_FUERTE = 6.0
 
 # Parámetros del motor (criterios Cava)
 EMA_CORTA = 20      # swing / retroceso suave
