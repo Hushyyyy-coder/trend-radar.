@@ -111,6 +111,24 @@ def live_de(info):
     return px["precio"], chg, marca
 
 
+def datos_fiables(info):
+    """
+    Comprueba que el histórico de Yahoo cuadra con el precio en vivo.
+    Si el cierre de Yahoo difiere más de 5x del precio real, los datos
+    de tendencia son basura (ticker equivocado) y no deben mostrarse.
+    """
+    v = info["v"]
+    px = vivos_px.get(info["cg_id"])
+    if not px or not v:
+        return True  # sin precio en vivo no podemos comparar; asumimos OK
+    cierre = v["price"]
+    vivo = px["precio"]
+    if cierre <= 0 or vivo <= 0:
+        return False
+    ratio = max(cierre, vivo) / min(cierre, vivo)
+    return ratio <= 5  # más de 5x de diferencia = datos incoherentes
+
+
 def caja_rango(rango, label):
     """Barrita que muestra dónde está el precio entre suelo y techo."""
     if not rango or rango["pos_pct"] is None:
@@ -170,6 +188,23 @@ else:
             linea_precio = f"💲 {v['price']:.6g}"
             cierre_txt = ""
         with cols[i % 2]:
+            if not datos_fiables(info):
+                # Histórico de Yahoo incoherente con el precio real: no mostramos análisis falso
+                px_show = f"{px_vivo:.6g}" if px_vivo is not None else "?"
+                st.markdown(f"""
+                <div style="background:#3a2b2b;border:1px solid #a83232;border-radius:12px;
+                            padding:14px 16px;margin-bottom:4px;color:#fff;">
+                  <div style="display:flex;justify-content:space-between;align-items:baseline;">
+                    <span style="font-size:1.35em;font-weight:700;">{nombre}</span>
+                    <span style="font-size:0.8em;opacity:0.8;">{info['cat']}</span>
+                  </div>
+                  <div style="font-size:1.0em;margin-top:2px;">💲 {px_show} (precio en vivo)</div>
+                  <div style="font-size:0.9em;margin-top:8px;color:#FF9B9B;">
+                    ⚠️ Datos de tendencia no disponibles: el histórico de esta fuente no
+                    coincide con el precio real. Revisar el ticker en config.py.
+                  </div>
+                </div>""", unsafe_allow_html=True)
+                continue
             st.markdown(f"""
             <div style="background:{color_bg(v['regimen_nombre'])};border-radius:12px;
                         padding:14px 16px;margin-bottom:4px;color:#fff;">
