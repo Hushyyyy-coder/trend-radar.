@@ -44,6 +44,10 @@ with st.expander("ℹ️ Cómo leer esta app (léelo una vez)"):
 
 **Rango (suelo–techo)** = la "caja" en la que se mueve el activo, en dos ventanas (30 y 90 días). La barrita de colores muestra dónde está el precio dentro de la caja: pegado al **🔻 suelo** (verde, posible zona de compra) o al **🔺 techo** (rojo, resistencia / posible toma de beneficios). En el detalle ves los suelos y techos concretos (niveles que el precio respetó).
 
+**📋 Plan de entrada** (en el detalle, solo en activos alcistas) = entrada (mejor soporte), stop (invalidación) y objetivos (resistencias), con el ratio **Riesgo/Recompensa**. El R/R compara lo que puedes perder con lo que puedes ganar: con 1:3 puedes fallar más de la mitad de las veces y aun así ganar; con 1:0.5 necesitas acertar el 70-80% solo para no perder. 🟢 R/R≥2 bueno · 🟡 1-2 ajustado · 🔴 <1 malo. **Mide si la operación está bien planteada, no si saldrá bien.**
+
+**📤 Plan de salida** = si ya tienes el activo: dónde tomar beneficios (resistencias) y por dónde proteger la posición (EMA55).
+
 **Salida** = avisa de agotamiento: 🟢 mantener · 🟡 vigilar (perdió EMA55 *o* ADX cae) · 🔴 vender (las dos).
 """)
 
@@ -223,6 +227,37 @@ else:
             </div>""", unsafe_allow_html=True)
             st.markdown(barra(v["sesgo_alcista"], v["sesgo_bajista"]), unsafe_allow_html=True)
             with st.expander(f"Detalle {nombre}"):
+                # ===== PLAN DE OPERACIÓN (lo más importante, arriba) =====
+                plan = v.get("plan")
+                if plan:
+                    vcolor = {"ok": "#1e4620", "warn": "#5a4d1e", "bad": "#5a1e1e"}[plan["vcls"]]
+                    objs = " · ".join(f"{o:.6g}" for o in plan["objetivos"])
+                    zona_txt = "✅ el precio YA está en zona de entrada" if plan["en_zona"] \
+                        else "⏳ esperar a que el precio baje a la zona de entrada"
+                    st.markdown(f"""
+                    <div style="background:{vcolor};border-radius:10px;padding:12px 14px;color:#fff;">
+                      <div style="font-weight:700;font-size:1.05em;margin-bottom:6px;">📋 Plan de entrada</div>
+                      📥 <b>Entrada:</b> {plan['entrada']:.6g} &nbsp;·&nbsp; {zona_txt}<br>
+                      🛑 <b>Stop:</b> {plan['stop']:.6g} (riesgo {plan['riesgo_pct']}%)<br>
+                      🎯 <b>Objetivos:</b> {objs} (potencial +{plan['recompensa_pct']}%)<br>
+                      ⚖️ <b>Riesgo/Recompensa:</b> 1 : {plan['rr']}<br>
+                      <span style="font-size:0.92em;">{plan['verdict']}</span>
+                    </div>
+                    """, unsafe_allow_html=True)
+                    st.caption("El R/R dice si la operación está bien planteada (gestión de riesgo), "
+                               "no si saldrá bien. Son niveles condicionales, no una predicción.")
+
+                # ===== PLAN DE SALIDA (si ya tienes el activo) =====
+                sp = v.get("salida_pos")
+                if sp:
+                    icono_s = {"ok": "🟢", "warn": "🟡", "exit": "🔴"}[sp["cls"]]
+                    tps = " · ".join(f"{t:.6g}" for t in sp["tomar_beneficios"]) or "sin resistencia clara cerca"
+                    prot = f"{sp['proteger_bajo']:.6g}" if sp["proteger_bajo"] else "—"
+                    st.markdown(f"**📤 Si ya tienes {nombre}:** tomar beneficios en {tps} · "
+                                f"proteger por debajo de {prot} (EMA55) · "
+                                f"estado: {icono_s} {sp['estado']}")
+
+                st.divider()
                 st.write(f"**Tendencia de fondo:** {v['trend_txt']}")
                 st.write(f"**Régimen:** {v['regime_txt']}")
                 # Rango: la caja en la que se mueve

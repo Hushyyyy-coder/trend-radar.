@@ -171,6 +171,84 @@ def exit_signal(price, ema55, adx, adx_slope, buy_price=None) -> dict:
 
 
 # ---------------------------------------------------------------
+#  PLAN DE OPERACIÓN: entrada, stop, objetivos, riesgo/recompensa
+# ---------------------------------------------------------------
+def trade_plan(price, trend, tramos, inval, supports, resistances):
+    """
+    Construye un plan accionable SOLO en tendencia alcista.
+    - entrada: el primer soporte por debajo (mejor zona de compra), o el precio
+      actual si ya está en zona.
+    - stop: la invalidación (donde la tesis se rompe).
+    - objetivos: las dos primeras resistencias por encima.
+    - rr: ratio riesgo/recompensa al primer objetivo.
+    Devuelve None si no hay tendencia alcista o faltan datos.
+    """
+    if trend != "up" or not tramos or inval is None:
+        return None
+
+    # Entrada: primer soporte por debajo del precio; si no hay, el precio actual
+    entrada = price
+    for t in tramos:
+        if t["nivel"] < price:
+            entrada = t["nivel"]
+            break
+
+    stop = inval
+    riesgo = entrada - stop
+    if riesgo <= 0:
+        return None  # stop por encima de la entrada: plan inválido
+
+    # Objetivos: primeras resistencias por encima de la entrada
+    objetivos = [r["nivel"] for r in resistances if r["nivel"] > entrada][:2]
+    if not objetivos:
+        # Sin resistencias detectadas: objetivo por R/R 2:1 como referencia
+        objetivos = [round(entrada + riesgo * 2, 6)]
+
+    recompensa = objetivos[0] - entrada
+    rr = round(recompensa / riesgo, 2) if riesgo > 0 else None
+
+    # Veredicto del R/R
+    if rr is None:
+        verdict, vcls = "—", "warn"
+    elif rr >= 2:
+        verdict, vcls = "🟢 Buena relación: el objetivo compensa el riesgo", "ok"
+    elif rr >= 1:
+        verdict, vcls = "🟡 Aceptable, pero ajustada", "warn"
+    else:
+        verdict, vcls = "🔴 Mala relación: arriesgas más de lo que puedes ganar; espera mejor precio", "bad"
+
+    en_zona = price <= entrada * 1.01  # ya está en zona de entrada (margen 1%)
+
+    return {
+        "entrada": round(entrada, 6),
+        "stop": round(stop, 6),
+        "objetivos": [round(o, 6) for o in objetivos],
+        "riesgo_pct": round(riesgo / entrada * 100, 1),
+        "recompensa_pct": round(recompensa / entrada * 100, 1),
+        "rr": rr,
+        "verdict": verdict, "vcls": vcls,
+        "en_zona": en_zona,
+    }
+
+
+def plan_salida(price, resistances, ema55, salida):
+    """
+    Para quien YA tiene el activo: dónde tomar beneficios / vigilar la salida.
+    - tomar_beneficios: primeras resistencias por encima (objetivos de venta).
+    - proteger: la EMA55 como stop dinámico de la posición.
+    - urgencia: hereda la señal de agotamiento (mantener/vigilar/vender).
+    """
+    tps = [r["nivel"] for r in resistances if r["nivel"] > price][:2]
+    return {
+        "tomar_beneficios": [round(t, 6) for t in tps],
+        "proteger_bajo": round(ema55, 6) if ema55 else None,
+        "estado": salida["estado"],
+        "cls": salida["cls"],
+        "txt": salida["txt"],
+    }
+
+
+# ---------------------------------------------------------------
 #  EVALUACIÓN COMPLETA
 # ---------------------------------------------------------------
 def evaluate(snap: dict) -> dict | None:
@@ -186,6 +264,8 @@ def evaluate(snap: dict) -> dict | None:
     senal = entry_signal(price, tramos, inval)
     al, ba, sobre = bias_score(price, ema20, ema55, ema200, adx_v, adx_slope, rsi_v)
     salida = exit_signal(price, ema55, adx_v, adx_slope)
+    plan = trade_plan(price, trend, tramos, inval, snap["supports"], snap.get("resistances", []))
+    salida_pos = plan_salida(price, snap.get("resistances", []), ema55, salida)
 
     # Emoji de régimen combinando fuerza + dirección
     if trend == "up":
@@ -207,6 +287,7 @@ def evaluate(snap: dict) -> dict | None:
         "tramos": tramos, "inval": inval, "senal": senal,
         "sesgo_alcista": al, "sesgo_bajista": ba, "sobreextension": sobre,
         "salida": salida, "supports": snap["supports"],
+        "plan": plan, "salida_pos": salida_pos,
         "resistances": snap.get("resistances", []),
         "range_30": snap.get("range_30"), "range_90": snap.get("range_90"),
         "bars": snap["bars"], "asof": snap["asof"],
