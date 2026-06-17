@@ -79,6 +79,147 @@ if not vivos:
     st.error("No se pudieron cargar datos de Yahoo Finance ahora mismo. Reintenta en 1-2 min.")
     st.stop()
 
+# =================================================================
+#  SEGUIMIENTO DE POSICIONES + REGISTRO DE OPERACIONES
+# =================================================================
+import json as _json
+import datetime as _dt
+
+if "posiciones" not in st.session_state:
+    st.session_state.posiciones = []      # abiertas
+if "historial" not in st.session_state:
+    st.session_state.historial = []       # cerradas
+if "cerrando" not in st.session_state:
+    st.session_state.cerrando = None      # índice de la posición que se está cerrando
+
+def _precio_actual(activo):
+    info = vivos.get(activo)
+    if not info:
+        return None
+    px = vivos_px.get(info["cg_id"])
+    return px["precio"] if px else None
+
+with st.expander("💼 Mis posiciones y registro", expanded=bool(st.session_state.posiciones)):
+    st.caption("⚠️ Calcula el P/L como compra al contado. NO conoce apalancamiento ni precio "
+               "de liquidación: para futuros, tu plataforma es la fuente fiable. "
+               "Descarga tu registro para conservarlo entre sesiones (abajo).")
+
+    # ---- Cargar registro desde archivo ----
+    subido = st.file_uploader("Cargar registro guardado (.json)", type=["json"], key="upload_reg")
+    if subido is not None and not st.session_state.get("_cargado"):
+        try:
+            cont = _json.load(subido)
+            st.session_state.posiciones = cont.get("posiciones", [])
+            st.session_state.historial = cont.get("historial", [])
+            st.session_state._cargado = True
+            st.success("Registro cargado.")
+            st.rerun()
+        except Exception:
+            st.error("No se pudo leer el archivo.")
+
+    # ---- Añadir nueva posición ----
+    st.markdown("**➕ Abrir posición**")
+    c1, c2, c3, c4 = st.columns([2, 2, 2, 1])
+    nuevo_activo = c1.selectbox("Activo", [n for n, _ in orden], key="np_activo")
+    nuevo_precio = c2.number_input("Precio entrada", min_value=0.0, value=0.0, format="%.6f", key="np_precio")
+    nuevo_size = c3.number_input("Tamaño ($)", min_value=0.0, value=0.0, format="%.2f", key="np_size")
+    c4.write(""); c4.write("")
+    if c4.button("Añadir"):
+        if nuevo_precio > 0 and nuevo_size > 0:
+            st.session_state.posiciones.append({
+                "activo": nuevo_activo, "entrada": nuevo_precio, "size": nuevo_size,
+                "fecha_apertura": _dt.date.today().isoformat(),
+            })
+            st.rerun()
+        else:
+            st.warning("Indica precio de entrada y tamaño mayores que 0.")
+
+    # ---- Posiciones abiertas ----
+    if st.session_state.posiciones:
+        st.markdown("**Posiciones abiertas**")
+        total_pl = 0.0
+        for idx, pos in enumerate(st.session_state.posiciones):
+            px = _precio_actual(pos["activo"])
+            cols = st.columns([2, 2, 2, 2, 1, 1])
+            cols[0].markdown(f"**{pos['activo']}**")
+            cols[1].markdown(f"Entrada {pos['entrada']:.6g}")
+            if px is not None:
+                pl_pct = (px / pos["entrada"] - 1) * 100
+                pl_usd = pos["size"] * pl_pct / 100
+                total_pl += pl_usd
+                col = "#2e7d32" if pl_pct >= 0 else "#c62828"
+                cols[2].markdown(f"Ahora {px:.6g}")
+                cols[3].markdown(f"<span style='color:{col};font-weight:700;'>{pl_pct:+.1f}% ({pl_usd:+.2f}$)</span>",
+                                 unsafe_allow_html=True)
+            else:
+                cols[2].markdown("_sin precio_")
+            if cols[4].button("Cerrar", key=f"close_{idx}"):
+                st.session_state.cerrando = idx
+                st.rerun()
+            if cols[5].button("🗑️", key=f"del_{idx}"):
+                st.session_state.posiciones.pop(idx)
+                st.rerun()
+
+            # Formulario de cierre para esta posición
+            if st.session_state.cerrando == idx:
+                with st.container():
+                    cc1, cc2 = st.columns([3, 1])
+                    px_def = float(px) if px else float(pos["entrada"])
+                    precio_cierre = cc1.number_input(
+                        f"Precio de cierre de {pos['activo']}", min_value=0.0,
+                        value=px_def, format="%.6f", key=f"pc_{idx}")
+                    cc2.write(""); cc2.write("")
+                    if cc2.button("Confirmar cierre", key=f"conf_{idx}"):
+                        res_pct = (precio_cierre / pos["entrada"] - 1) * 100
+                        res_usd = pos["size"] * res_pct / 100
+                        st.session_state.historial.append({
+                            "activo": pos["activo"],
+                            "entrada": pos["entrada"],
+                            "salida": round(precio_cierre, 8),
+                            "size": pos["size"],
+                            "resultado_pct": round(res_pct, 2),
+                            "resultado_usd": round(res_usd, 2),
+                            "fecha_apertura": pos.get("fecha_apertura", ""),
+                            "fecha_cierre": _dt.date.today().isoformat(),
+                        })
+                        st.session_state.posiciones.pop(idx)
+                        st.session_state.cerrando = None
+                        st.rerun()
+
+        col_t = "#2e7d32" if total_pl >= 0 else "#c62828"
+        st.markdown(f"**Total abierto:** <span style='color:{col_t};'>{total_pl:+.2f}$</span>",
+                    unsafe_allow_html=True)
+
+    # ---- Historial de operaciones cerradas ----
+    if st.session_state.historial:
+        st.markdown("---")
+        st.markdown("**📒 Registro de operaciones cerradas**")
+        df_hist = pd.DataFrame(st.session_state.historial)
+        df_hist = df_hist.rename(columns={
+            "activo": "Activo", "entrada": "Entrada", "salida": "Salida",
+            "resultado_pct": "Result. %", "resultado_usd": "Result. $",
+            "fecha_apertura": "Abierta", "fecha_cierre": "Cerrada",
+        })
+        st.dataframe(df_hist[["Activo", "Entrada", "Salida", "Result. %", "Result. $", "Abierta", "Cerrada"]],
+                     use_container_width=True, hide_index=True)
+        total_hist = sum(h["resultado_usd"] for h in st.session_state.historial)
+        ganadoras = sum(1 for h in st.session_state.historial if h["resultado_usd"] > 0)
+        n = len(st.session_state.historial)
+        col_h = "#2e7d32" if total_hist >= 0 else "#c62828"
+        st.markdown(f"**Resultado acumulado:** <span style='color:{col_h};'>{total_hist:+.2f}$</span> "
+                    f"· {ganadoras}/{n} ganadoras", unsafe_allow_html=True)
+
+    # ---- Descargar registro ----
+    if st.session_state.posiciones or st.session_state.historial:
+        registro = {"posiciones": st.session_state.posiciones,
+                    "historial": st.session_state.historial}
+        st.download_button(
+            "💾 Descargar registro (.json)",
+            data=_json.dumps(registro, ensure_ascii=False, indent=2),
+            file_name=f"registro_trades_{_dt.date.today().isoformat()}.json",
+            mime="application/json",
+        )
+
 orden = sorted(vivos.items(), key=lambda kv: kv[1]["v"]["sesgo_alcista"], reverse=True)
 st.subheader("Activos (de mayor a menor sesgo alcista)")
 vista = st.radio("Vista:", ["📱 Tarjetas", "💻 Tabla"], horizontal=True, label_visibility="collapsed")
