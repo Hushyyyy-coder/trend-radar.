@@ -79,6 +79,8 @@ if not vivos:
     st.error("No se pudieron cargar datos de Yahoo Finance ahora mismo. Reintenta en 1-2 min.")
     st.stop()
 
+orden = sorted(vivos.items(), key=lambda kv: kv[1]["v"]["sesgo_alcista"], reverse=True)
+
 # =================================================================
 #  SEGUIMIENTO DE POSICIONES + REGISTRO DE OPERACIONES
 # =================================================================
@@ -220,7 +222,6 @@ with st.expander("💼 Mis posiciones y registro", expanded=bool(st.session_stat
             mime="application/json",
         )
 
-orden = sorted(vivos.items(), key=lambda kv: kv[1]["v"]["sesgo_alcista"], reverse=True)
 st.subheader("Activos (de mayor a menor sesgo alcista)")
 vista = st.radio("Vista:", ["📱 Tarjetas", "💻 Tabla"], horizontal=True, label_visibility="collapsed")
 
